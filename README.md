@@ -12,6 +12,7 @@
 
 - IPA：[AppsManager_iOS27.ipa](AppsManager_iOS27.ipa)
 - 校验文件 / Checksums：[SHA256SUMS.txt](SHA256SUMS.txt)
+- 源码 / Source：[source/](source/)（iOS 27 Hook、内置文件浏览器集成与构建脚本 / iOS 27 hook, file-browser integration and build scripts）
 
 ```text
 eebc7b69884aaf302dbd9a0750f9b47f96800867fe5a316b83be9957facbd12c  AppsManager_iOS27.ipa
@@ -76,6 +77,8 @@ eebc7b69884aaf302dbd9a0750f9b47f96800867fe5a316b83be9957facbd12c  AppsManager_iO
   When a third-party app bundle cannot be read, its version or icon may show `null` / a placeholder; this does not affect backup, restore, or file browsing.
 - 本仓库仅用于自用测试与数据迁移，请遵守目标 App 的许可协议和当地法律法规。  
   This repository is intended for personal testing and data migration only. Respect the target apps' licenses and applicable laws.
+- 源码中的 WQ Files 相关部分遵循 GPL-3.0-or-later，详见 [source/LICENSE](source/LICENSE)。  
+  WQ Files-derived source is licensed under GPL-3.0-or-later; see [source/LICENSE](source/LICENSE).
 
 ## 校验 / Checksum
 

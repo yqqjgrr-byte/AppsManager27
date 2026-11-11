@@ -1,1 +1,4 @@
 .DS_Store
+source/hook/build/
+source/hook/AppsManagerHook.dylib
+source/out/
