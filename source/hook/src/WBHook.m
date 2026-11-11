@@ -822,7 +822,7 @@ static BOOL WBWaitForRegistry(void)
 
 static NSArray *WBHookAllInstalled(id self, SEL _cmd)
 {
-    if (!WBRegistry.shared.ready) WBWaitForRegistry();
+    if (!WBRegistry.shared.ready && !NSThread.isMainThread) WBWaitForRegistry();
     NSArray *proxies = WBRegistry.shared.proxies;
     if (WBRegistry.shared.ready && proxies.count) return proxies;
     return gOrigAllInstalled ? gOrigAllInstalled(self, _cmd) : @[];
@@ -830,7 +830,7 @@ static NSArray *WBHookAllInstalled(id self, SEL _cmd)
 
 static NSArray *WBHookAllApplications(id self, SEL _cmd)
 {
-    if (!WBRegistry.shared.ready) WBWaitForRegistry();
+    if (!WBRegistry.shared.ready && !NSThread.isMainThread) WBWaitForRegistry();
     NSArray *proxies = WBRegistry.shared.proxies;
     if (WBRegistry.shared.ready && proxies.count) return proxies;
     return gOrigAllApplications ? gOrigAllApplications(self, _cmd) : @[];

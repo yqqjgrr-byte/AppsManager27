@@ -15,7 +15,7 @@
 - 源码 / Source：[source/](source/)（iOS 27 Hook、内置文件浏览器集成与构建脚本 / iOS 27 hook, file-browser integration and build scripts）
 
 ```text
-3508be39187cc387c13490a1c2130087172057f931a297bad37df685d754a098  AppsManager_iOS27.ipa
+98ff0ad0128b107d1f1a21583d9d6e28617f3491ba4ab923a15312fc8e0c14d4  AppsManager_iOS27.ipa
 ```
 
 ## 功能 / Features
@@ -94,5 +94,5 @@
 ## 校验 / Checksum
 
 ```text
-3508be39187cc387c13490a1c2130087172057f931a297bad37df685d754a098  AppsManager_iOS27.ipa
+98ff0ad0128b107d1f1a21583d9d6e28617f3491ba4ab923a15312fc8e0c14d4  AppsManager_iOS27.ipa
 ```
