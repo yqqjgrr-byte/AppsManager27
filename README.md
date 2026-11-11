@@ -1,0 +1,3 @@
+# AppsManager
+
+Temporary repository initialization.
