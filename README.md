@@ -15,7 +15,7 @@
 - 源码 / Source：[source/](source/)（iOS 27 Hook、内置文件浏览器集成与构建脚本 / iOS 27 hook, file-browser integration and build scripts）
 
 ```text
-f33f847a203fde8cb30e659406e2d72e65eb12aaab0de2fb6665350d68e60275  AppsManager_iOS27.ipa
+511851bd4fc5cfcb8af6908d4ab429608b57cf69459d3ee902239398ba6d61df  AppsManager_iOS27.ipa
 ```
 
 ## 功能 / Features
@@ -28,8 +28,12 @@ f33f847a203fde8cb30e659406e2d72e65eb12aaab0de2fb6665350d68e60275  AppsManager_iO
   The detail page shows the bundle identifier, version, last modified date, Documents & Data size, bundle path, data path, and app groups.
 - 备份 / 还原：备份保存在应用沙盒 `Documents/ADManager`，格式为 `.adbk`；还原失败时自动回退复制 `Documents` / `Library`。  
   Backup / restore: backups are stored in the app sandbox at `Documents/ADManager` as `.adbk`; if restore fails, it falls back to copying `Documents` / `Library`.
-- 抹掉用户数据：通过 `worse_query` 授权并递归清理 `Documents`、`Library`、`tmp`、`SystemData` 等，保留 `StoreKit` 收据和容器元数据。  
-  Wipe user data: uses `worse_query` grants and recursively clears `Documents`, `Library`, `tmp`, `SystemData`, etc., while preserving `StoreKit` receipts and container metadata.
+- 抹掉用户数据：优先通过 hotd0g 直接目录授权，回退时使用 `worse_query`；递归清理 `Documents`、`Library`、`tmp`、`SystemData` 等，保留 `StoreKit` 收据和容器元数据。  
+  Wipe user data: uses hotd0g directory access first, with `worse_query` as a fallback; recursively clears `Documents`, `Library`, `tmp`, `SystemData`, etc., while preserving `StoreKit` receipts and container metadata.
+- 应用列表通过 hotd0g 直接读取 `Data/Application` 目录，不再做全盘 inode 扫描；562 个应用的列表约 2 秒完成。  
+  The app list reads `Data/Application` directly through hotd0g instead of a full inode sweep; 562 apps load in about two seconds.
+- 支持 iOS 15.0–27.3 RC（hotd0g 上游支持范围）。  
+  Supports iOS 15.0–27.3 RC (the upstream hotd0g range).
 - 备份、还原、抹掉完成后自动重新计算该 App 的数据大小，首页和详情页会刷新。  
   After backup, restore, or wipe, the app's data size is recalculated automatically and both the home list and detail page refresh.
 - 内置文件浏览器：点击目录或路径直接打开，不再提示安装 Filza。  
@@ -56,31 +60,33 @@ f33f847a203fde8cb30e659406e2d72e65eb12aaab0de2fb6665350d68e60275  AppsManager_iO
 **中文：**
 
 1. 使用 AltStore、SideStore 或其他签名工具安装 `AppsManager_iOS27.ipa`。
-2. 当前 IPA 使用自用证书签名。其他设备请使用自己的证书和描述文件重签；描述文件必须包含 **App Group**，且签名工具需要递归签名 `Frameworks`。
+2. 当前 IPA 使用自用证书签名。其他设备请使用自己的证书和描述文件重签；签名工具需要递归签名 `Frameworks`。hotd0g 路径不要求 App Group；如果 hotd0g 不可用并回退到 worse_query，则需要包含 **App Group** 的描述文件。
 3. 首次启动会执行数据准备，等待进度完成后再进入应用列表。
 
 **English:**
 
 1. Install `AppsManager_iOS27.ipa` with AltStore, SideStore, or another signing tool.
-2. This IPA is signed with a personal certificate. Re-sign it with your own certificate and provisioning profile; the profile must include an **App Group**, and the tool must sign `Frameworks` recursively.
+2. This IPA is signed with a personal certificate. Re-sign it with your own certificate and provisioning profile; the tool must sign `Frameworks` recursively. The hotd0g path does not require an App Group; the worse_query fallback does.
 3. The first launch prepares app data; wait for the progress to finish before using the app list.
 
 ## 更新说明 / Updates
 
-- 应用列表改为每次启动通过 `worse_query` 遍历 `Data/Application` 容器生成，不再依赖 LaunchServices CSStore 解析成功才能显示列表。  
-  The app list is now built by traversing `Data/Application` containers through `worse_query` on each launch; a readable LaunchServices CSStore is no longer required.
+- 集成 hotd0g 沙盒逃逸：直接获得 `/private/var/mobile/Containers/Data`、`Shared` 和 `Media` 的读写目录授权。  
+  Integrated the hotd0g sandbox escape: direct read/write grants for `/private/var/mobile/Containers/Data`, `Shared`, and `Media`.
+- 应用列表改为直接目录读取，不再做全盘 inode 扫描；首次/后续启动都明显更快。  
+  The app list now uses a direct directory listing instead of a full inode sweep, making both first and later launches much faster.
+- 应用列表仍保留 worse_query 路径遍历作为 hotd0g 不可用时的回退。  
+  The worse_query path traversal remains as a fallback when hotd0g is unavailable.
 - App 名称依次从原生 LaunchServices API、App bundle 的 `Info.plist`、LaunchServices 显示名获取，最后回退到 bundle ID。  
   App names come from the native LaunchServices API, the app bundle's `Info.plist`, then LaunchServices display names, with the bundle ID as the final fallback.
-- 首次全量路径扫描约 30 秒，会显示进度条；后续启动使用增量扫描缓存。  
-  The first full path scan takes about 30 seconds and shows progress; later launches use the incremental scan cache.
 - 修复首次启动空白、一次性「开发者提示」遮挡列表的问题。  
   Fixed the blank first launch and the one-time developer alert covering the list.
 - iOS 27 Hook 已移入 `Frameworks/AppsManagerHook.framework`，标准签名工具重签时会把它作为嵌套代码一并签名。  
   The iOS 27 hook now lives in `Frameworks/AppsManagerHook.framework`, so standard signing tools re-sign it as nested code.
 - 备份、还原、抹掉后会重新计算对应 App 的数据大小。  
   The affected app's data size is recalculated after backup, restore, and wipe.
-- 重签时必须使用包含 App Group 的证书和描述文件。  
-  Re-signing requires a certificate and provisioning profile with an App Group entitlement.
+- hotd0g 路径不要求 App Group；只有回退到 worse_query 时才需要包含 App Group 的描述文件。  
+  The hotd0g path does not require an App Group; only the worse_query fallback needs a profile with the App Group entitlement.
 
 ## 说明与限制 / Notes & Limitations
 
@@ -100,5 +106,5 @@ f33f847a203fde8cb30e659406e2d72e65eb12aaab0de2fb6665350d68e60275  AppsManager_iO
 ## 校验 / Checksum
 
 ```text
-f33f847a203fde8cb30e659406e2d72e65eb12aaab0de2fb6665350d68e60275  AppsManager_iOS27.ipa
+511851bd4fc5cfcb8af6908d4ab429608b57cf69459d3ee902239398ba6d61df  AppsManager_iOS27.ipa
 ```

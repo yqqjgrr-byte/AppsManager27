@@ -14,6 +14,7 @@ source/
 ├── hook/src/
 │   ├── WBHook.m                 # AppsManager iOS 27 hook and feature fixes
 │   ├── main.m                   # WQ Files browser UI, modified for AppsManager
+│   ├── Hotd0gShim.m / .h        # hotd0g sandbox escape shim
 │   └── WQ*.m / WQ*.h            # WQ Files file browser, editors, media, ZIP, etc.
 ├── build_dylib.sh               # Compile AppsManagerHook.dylib
 ├── build_app.sh                 # Inject the dylib, sign the app bundle
@@ -25,15 +26,15 @@ source/
 
 - Hook `LSApplicationWorkspace` and `LSApplicationProxy` to expose app containers.
 - Parse the LaunchServices CSStore database for bundle/container/name mapping.
-- Grant per-container access through `worse_query`.
+- Obtain direct directory grants for `Containers/Data`, `Containers/Shared` and `Media` through hotd0g; fall back to per-container `worse_query` grants.
 - Real app data sizes, pull-to-refresh full size scan.
 - Backup / restore with fallback for the keychain nil-array failure.
-- Wipe user data using `worse_query`-backed recursive deletion.
+- Wipe user data using hotd0g/worse_query-backed recursive deletion.
 - Recalculate the affected app size after backup, restore and wipe.
 - Detail page version/path/date/app-group support.
 - Replace the `filza://` prompt with the built-in WQ Files browser.
 - Present media through the native `AVPlayerViewController`.
-- Build the app list by traversing `/private/var/mobile/Containers/Data/Application` through `worse_query` on every launch. LaunchServices is optional and only used for names and bundle paths.
+- Build the app list with a direct `Data/Application` directory listing through hotd0g. LaunchServices is optional and only used for names and bundle paths; worse_query path traversal remains a fallback.
 - Resolve app names from the native LaunchServices API, the bundle `Info.plist`, LaunchServices display names, and finally a prettified bundle ID.
 - Rebuild the list after preparation if the first load ran before the container registry was ready.
 
@@ -41,12 +42,14 @@ source/
 
 The list no longer requires a readable LaunchServices CSStore:
 
-1. Enumerate app data containers through `wq_enumerate` (MCM / LaunchServices API / full inode scan fallback).
-2. Resolve each container's bundle ID from the native API, LaunchServices map, container xattr, metadata plist, or bundle ID resolver.
-3. Resolve the display name from the native API, bundle `Info.plist`, LaunchServices display names, or the bundle ID.
-4. If the screen loaded before preparation finished, reload it once the registry is ready.
+1. Connect to `com.apple.siri.VoiceShortcuts.xpc` through the hotd0g shim and resolve a PhotosFileProvider bookmark that grants `/private/var/mobile/Containers/Data`, `Shared`, and `Media` read/write access.
+2. Enumerate `/private/var/mobile/Containers/Data/Application` with a normal directory listing. No inode sweep is needed.
+3. If hotd0g is unavailable, fall back to `wq_enumerate` (MCM / LaunchServices API / full inode scan).
+4. Resolve each container's bundle ID from the native API, LaunchServices map, container xattr, metadata plist, or bundle ID resolver.
+5. Resolve the display name from the native API, bundle `Info.plist`, LaunchServices display names, or the bundle ID.
+6. If the screen loaded before preparation finished, reload it once the registry is ready.
 
-The first full scan on a device where the LaunchServices API and container manager return nothing can take around 30 seconds; the launch progress sheet is shown. Later launches reuse the incremental scan cache.
+On the test device, hotd0g reduced a 562-app list build from roughly 30 seconds (full path sweep) to about 2 seconds.
 
 ## 构建要求 / Build requirements
 
@@ -54,7 +57,7 @@ The first full scan on a device where the LaunchServices API and container manag
 - `insert_dylib` / `idylib` available in `PATH`, or set `INSERT_DYLIB`.
 - An original `ADManager.app` extracted from the IPA you are allowed to modify.
 - A code signing identity and a `.mobileprovision` for your target device(s).
-- An entitlements plist that includes the App Group used by `worse_query`.
+- Optional entitlements plist with an App Group for the worse_query fallback. The hotd0g path itself does not require an App Group.
 
 ## 构建 / Build
 
@@ -114,14 +117,14 @@ Standard signing tools must sign `Frameworks` recursively. If a tool signs only 
 
 ### 重签名 / Re-signing
 
-- 必须保留 App Group 权限；如果新的描述文件没有 App Group，App 会提示 `No usable App Group`，无法访问其他 App 容器。  
-  The new provisioning profile must include an App Group. Without it the app reports `No usable App Group` and cannot access other app containers.
+- hotd0g 路径不要求 App Group；如果 hotd0g 不可用并回退到 worse_query，则必须保留 App Group 权限。  
+  The hotd0g path does not require an App Group; the worse_query fallback does.
 - 修改 Bundle ID 时，必须同时使用与该 Bundle ID 匹配的描述文件和 entitlements。  
   When changing the Bundle ID, use a matching provisioning profile and entitlements.
 - 签名工具必须递归签名 `Frameworks` 目录；不要只签名主程序。  
   The signing tool must recursively sign the `Frameworks` directory, not only the main executable.
-- 免费 Apple ID 通常不支持 App Group，因此无法让 worse_query 正常工作。  
-  Free Apple ID profiles generally do not support App Groups, so worse_query will not work with them.
+- 免费 Apple ID 通常不支持 App Group，因此只能依赖 hotd0g 路径。  
+  Free Apple ID profiles generally do not support App Groups, so they must rely on the hotd0g path.
 
 ## 第三方代码 / Third-party code
 
@@ -129,6 +132,7 @@ This source includes and links code from:
 
 - **WQ Files** by kolbicz — <https://github.com/kolbicz/WQFiles> — GPL-3.0-or-later.
 - **worse_query** by Taj C (forcequit) — <https://github.com/forcequitOS/worse_query> — GPL-3.0-or-later.
+- **hotd0g** by Simon Münch (lostfnm) — <https://github.com/lostfnm/hotd0g> — GPL-3.0-or-later.
 
 The WQ Files-derived files retain their copyright headers. See `LICENSE` for the full GPL-3.0 text. The AppsManager hook source in this directory is distributed under the same GPL-3.0-or-later terms to the extent required by the combined work.
 
@@ -136,6 +140,7 @@ The WQ Files-derived files retain their copyright headers. See `LICENSE` for the
 
 - iPhone 18 Pro Max (iPhone19,7)
 - iOS 27.0.1 (24A446)
+- hotd0g upstream support: iOS 15.0–27.3 RC
 
 ## 说明 / Notes
 

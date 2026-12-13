@@ -12,7 +12,7 @@ mkdir -p "$OUT"
 cd "$SRC"
 
 CFLAGS="-arch arm64 -miphoneos-version-min=15.0 -fobjc-arc -I. -O1"
-FILES="WQCore WQLocalization WQAccess WQLaunchServices WQUI WQSharing WQApps WQCache WQPlistEditor WQHexViewer WQSQLiteViewer WQArchive WQSyntax WQMediaStream WBHook"
+FILES="WQCore WQLocalization WQAccess WQLaunchServices WQUI WQSharing WQApps WQCache WQPlistEditor WQHexViewer WQSQLiteViewer WQArchive WQSyntax WQMediaStream Hotd0gShim WBHook"
 
 for f in $FILES; do
   echo "compile $f"
@@ -28,6 +28,7 @@ xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -dynamiclib \
   -framework Foundation -framework UIKit -framework Security \
   -framework UniformTypeIdentifiers -framework AVKit -framework AVFoundation \
   -framework CoreMedia -framework CoreGraphics -framework QuartzCore \
+  -framework FileProvider \
   -lsqlite3 -lz
 
 echo "built $ROOT/hook/AppsManagerHook.dylib"

@@ -17,6 +17,7 @@
 
 #import "WQAccess.h"
 #import "WQLaunchServices.h"
+#import "Hotd0gShim.h"
 
 extern ssize_t fsgetpath(char *buf, size_t buflen, fsid_t *fsid, uint64_t objid);
 
@@ -620,6 +621,63 @@ static NSString *WBFindStoreWithProgress(void (^progress)(double, NSString *))
 
 static NSArray *(*gOrigAllInstalled)(id, SEL);
 
+static BOOL gHotd0gData = NO;
+static BOOL gHotd0gShared = NO;
+static BOOL gHotd0gMedia = NO;
+
+static BOOL WBHotd0gResultOK(NSDictionary *result)
+{
+    return [result isKindOfClass:NSDictionary.class] && [result[@"ok"] boolValue];
+}
+
+static void WBHotd0gPrepare(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        @try {
+            NSDictionary *connect = hd_connect();
+            NSLog(@"[WB] hotd0g connect ok=%@ control=%@ error=%@",
+                  connect[@"ok"], connect[@"control"], connect[@"error"] ?: @"none");
+            if (!WBHotd0gResultOK(connect)) return;
+
+            NSDictionary *data = hd_photos_grant(@"/private/var/mobile/Containers/Data");
+            gHotd0gData = WBHotd0gResultOK(data);
+            NSLog(@"[WB] hotd0g Data ok=%@ token=%@ resolved=%@ error=%@",
+                  data[@"ok"], data[@"tokenClass"] ?: @"none", data[@"url"] ?: @"?",
+                  data[@"error"] ?: data[@"detail"] ?: @"none");
+
+            NSDictionary *shared = hd_photos_grant(@"/private/var/mobile/Containers/Shared");
+            gHotd0gShared = WBHotd0gResultOK(shared);
+            NSLog(@"[WB] hotd0g Shared ok=%@ token=%@ resolved=%@ error=%@",
+                  shared[@"ok"], shared[@"tokenClass"] ?: @"none", shared[@"url"] ?: @"?",
+                  shared[@"error"] ?: shared[@"detail"] ?: @"none");
+
+            NSDictionary *media = hd_photos_grant(@"/private/var/mobile/Media");
+            gHotd0gMedia = WBHotd0gResultOK(media);
+            NSLog(@"[WB] hotd0g Media ok=%@ token=%@ resolved=%@ error=%@",
+                  media[@"ok"], media[@"tokenClass"] ?: @"none", media[@"url"] ?: @"?",
+                  media[@"error"] ?: media[@"detail"] ?: @"none");
+        } @catch (NSException *exception) {
+            NSLog(@"[WB] hotd0g exception: %@", exception.reason);
+        }
+    });
+}
+
+// Grant a specific path when the broad container grant did not cover it. The
+// broad Data/Shared/Media grants are preferred; this is for unusual paths.
+static void WBHotd0gAccess(NSString *path)
+{
+    if (!path.length) return;
+    if ([path hasPrefix:@"/private/var/mobile/Containers/Data"] && gHotd0gData) return;
+    if ([path hasPrefix:@"/private/var/mobile/Containers/Shared"] && gHotd0gShared) return;
+    if ([path hasPrefix:@"/private/var/mobile/Media"] && gHotd0gMedia) return;
+    if ([path hasPrefix:@"/private/var/mobile/Containers/"] ||
+        [path hasPrefix:@"/private/var/mobile/Media"]) {
+        NSDictionary *result = hd_photos_grant(path);
+        NSLog(@"[WB] hotd0g access %@ -> ok=%@ token=%@", path, result[@"ok"], result[@"tokenClass"] ?: @"none");
+    }
+}
+
 static NSDictionary *WBReadInfoPlist(NSString *bundlePath)
 {
     if (!bundlePath.length) return nil;
@@ -675,10 +733,16 @@ static NSArray *WBOriginalInstalledApplications(void)
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         if (progress) progress(0.02, WBLocalized(@"init_worse"));
-        NSString *group = wq_app_group();
-        if (!group.length) {
-            if (completion) completion(NO, WBLocalized(@"no_group"));
-            return;
+        // hotd0g gives a directory-scoped grant for the container tree, so the
+        // app list can be read with a normal directory listing instead of an
+        // inode sweep. Keep worse_query/full scan as a fallback.
+        WBHotd0gPrepare();
+        if (!gHotd0gData) {
+            NSString *group = wq_app_group();
+            if (!group.length) {
+                if (completion) completion(NO, WBLocalized(@"no_group"));
+                return;
+            }
         }
 
         // LaunchServices is optional enrichment: names, bundle paths, and a
@@ -718,23 +782,30 @@ static NSArray *WBOriginalInstalledApplications(void)
             if (dataURL.path.length) apiContainerToID[dataURL.path] = bundleID;
         }
 
-        // Enumerate app data containers directly through worse_query on every
-        // launch. This does not depend on the LaunchServices database being
-        // readable, which is the failure mode on affected devices.
+        // With hotd0g the Data container root itself is already accessible, so
+        // a normal directory listing is enough. Fall back to the full
+        // worse_query path scan only when the direct grant is unavailable.
         if (progress) progress(0.25, WBLocalized(@"scanning_containers"));
         NSString *root = @"/private/var/mobile/Containers/Data/Application";
-        wq_set_full_scan_ui(WBScanConfirmC, WBScanProgressC);
-        gWBScanProgressBlock = ^(int64_t done, int64_t total, BOOL __unused finished) {
-            if (progress && total > 0) {
-                progress(0.25 + 0.35 * ((double)done / (double)total), WBLocalized(@"scanning_containers_short"));
-            }
-        };
-        NSArray<NSString *> *enumerated = wq_enumerate(root, 0, nil, ^(int64_t done, int64_t total, NSUInteger __unused count) {
-            if (progress && total > 0) {
-                progress(0.25 + 0.35 * ((double)done / (double)total), WBLocalized(@"scanning_containers_short"));
-            }
-        });
-        gWBScanProgressBlock = nil;
+        NSArray<NSString *> *enumerated = nil;
+        if (gHotd0gData) {
+            enumerated = wq_list(root, NULL);
+            NSLog(@"[WB] hotd0g directory listing: %lu entries", (unsigned long)enumerated.count);
+        }
+        if (!enumerated.count) {
+            wq_set_full_scan_ui(WBScanConfirmC, WBScanProgressC);
+            gWBScanProgressBlock = ^(int64_t done, int64_t total, BOOL __unused finished) {
+                if (progress && total > 0) {
+                    progress(0.25 + 0.35 * ((double)done / (double)total), WBLocalized(@"scanning_containers_short"));
+                }
+            };
+            enumerated = wq_enumerate(root, 0, nil, ^(int64_t done, int64_t total, NSUInteger __unused count) {
+                if (progress && total > 0) {
+                    progress(0.25 + 0.35 * ((double)done / (double)total), WBLocalized(@"scanning_containers_short"));
+                }
+            });
+            gWBScanProgressBlock = nil;
+        }
         NSLog(@"[WB] app containers: %lu enumerated, %lu from LaunchServices API",
               (unsigned long)enumerated.count, (unsigned long)apiContainerToID.count);
 
@@ -774,24 +845,24 @@ static NSArray *WBOriginalInstalledApplications(void)
 
             NSString *bundlePath = apiBundle[bundleID];
             if (!bundlePath.length) bundlePath = wq_bundle_path_for_id(bundleID);
+            NSString *name = apiName[bundleID];
+            if (!name.length) name = wq_display_name(bundleID);
             NSDictionary *info = nil;
-            if (bundlePath.length) {
+            if (!name.length && bundlePath.length) {
                 info = infoCache[bundlePath];
                 if (!info) {
                     info = WBReadInfoPlist(bundlePath);
                     if (info) infoCache[bundlePath] = info;
                 }
+                name = WBInfoString(info, @[@"CFBundleDisplayName", @"CFBundleName", @"CFBundleExecutable"]);
             }
-            NSString *name = apiName[bundleID];
-            if (!name.length) name = WBInfoString(info, @[@"CFBundleDisplayName", @"CFBundleName", @"CFBundleExecutable"]);
-            if (!name.length) name = wq_display_name(bundleID);
             if (!name.length) name = WBPrettifyBundleID(bundleID);
 
             WBAppInfo *app = [WBAppInfo new];
             app.bundleID = bundleID;
             app.containerPath = container;
             app.bundlePath = bundlePath;
-            app.version = apiVersion[bundleID] ?: WBInfoString(info, @[@"CFBundleShortVersionString", @"CFBundleVersion"]);
+            app.version = apiVersion[bundleID];
             app.isSystem = [bundleID hasPrefix:@"com.apple."];
             app.name = name;
             byID[bundleID] = app;
@@ -1223,11 +1294,15 @@ static void WBHookBackupApp(id self, SEL _cmd, id app, id icon, void (^progress)
     @try { bundleID = [app valueForKey:@"bundleId"]; } @catch (__unused NSException *exception) {}
     WBAppInfo *info = [WBRegistry.shared appForBundleID:bundleID];
     if (info) {
+        WBHotd0gAccess(info.containerPath);
         wq_grant(info.containerPath);
         wq_grant([info.containerPath stringByAppendingPathComponent:@"Documents"]);
         wq_grant([info.containerPath stringByAppendingPathComponent:@"Library"]);
         for (NSURL *url in [WBRegistry.shared groupContainersForApp:info].allValues) {
-            if (url.path.length) wq_grant(url.path);
+            if (url.path.length) {
+                WBHotd0gAccess(url.path);
+                wq_grant(url.path);
+            }
         }
     }
     void (^wrapped)(BOOL, NSString *) = ^(BOOL ok, NSString *message) {
@@ -1263,11 +1338,15 @@ static void WBHookRestoreApp(id self, SEL _cmd, id app, id backupInfo, void (^pr
     @try { bundleID = [app valueForKey:@"bundleId"]; } @catch (__unused NSException *exception) {}
     WBAppInfo *info = [WBRegistry.shared appForBundleID:bundleID];
     if (info) {
+        WBHotd0gAccess(info.containerPath);
         wq_grant(info.containerPath);
         wq_grant([info.containerPath stringByAppendingPathComponent:@"Documents"]);
         wq_grant([info.containerPath stringByAppendingPathComponent:@"Library"]);
         for (NSURL *url in [WBRegistry.shared groupContainersForApp:info].allValues) {
-            if (url.path.length) wq_grant(url.path);
+            if (url.path.length) {
+                WBHotd0gAccess(url.path);
+                wq_grant(url.path);
+            }
         }
     }
     void (^finish)(BOOL, NSString *) = ^(BOOL ok, NSString *message) {
@@ -1337,6 +1416,7 @@ static void WBHookWipeDataContainer(id self, SEL _cmd, NSString *path, NSString 
         // The original implementation deletes with NSFileManager and only
         // falls back to the missing /usr/bin/ADMHelper. Grant the container
         // and use worse_query-backed deletion so other apps' data is removed.
+        WBHotd0gAccess(path);
         wq_grant(path);
         unsigned long long freed = 0;
         BOOL purged = WBWipeDirectoryContents(path, &freed);
