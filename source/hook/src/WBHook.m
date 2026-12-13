@@ -31,7 +31,10 @@ static NSString *WBLocalized(NSString *key)
         tables = @{
             @"en": @{
                 @"preparing": @"Preparing app data access", @"starting": @"Starting…",
-                @"init_worse": @"Initializing worse_query…", @"locating_ls": @"Locating LaunchServices database…",
+                @"init_worse": @"Initializing worse_query…",
+                @"init_hotd0g": @"Initializing hotd0g…",
+                @"hotd0g_failed": @"hotd0g initialization failed. This iOS build is unsupported or the device is patched.",
+                @"locating_ls": @"Locating LaunchServices database…",
                 @"parsing_apps": @"Parsing application information…", @"building_list": @"Building application list…",
                 @"loaded_apps": @"Loaded %lu apps", @"scanning_containers": @"Scanning system containers (first run may take a while)…",
                 @"scanning_containers_short": @"Scanning system containers…", @"ls_found": @"LaunchServices database located",
@@ -40,10 +43,17 @@ static NSString *WBLocalized(NSString *key)
                 @"no_group_hint": @"Re-sign with a certificate and provisioning profile that include an App Group entitlement.",
                 @"no_ls": @"LaunchServices database not found",
                 @"no_containers": @"The LaunchServices database returned no containers",
+                @"exploit_method": @"Exploit method (restart)",
+                @"exploit_auto": @"Auto",
+                @"exploit_hotd0g": @"hotd0g only",
+                @"exploit_worse": @"worse_query only",
             },
             @"zh-Hans": @{
                 @"preparing": @"正在准备应用数据访问环境", @"starting": @"启动中…",
-                @"init_worse": @"正在初始化 worse_query…", @"locating_ls": @"正在定位 LaunchServices 数据库…",
+                @"init_worse": @"正在初始化 worse_query…",
+                @"init_hotd0g": @"正在初始化 hotd0g…",
+                @"hotd0g_failed": @"hotd0g 初始化失败。当前 iOS 版本不受支持，或设备已修复该漏洞。",
+                @"locating_ls": @"正在定位 LaunchServices 数据库…",
                 @"parsing_apps": @"正在解析应用信息…", @"building_list": @"正在建立应用列表…",
                 @"loaded_apps": @"已加载 %lu 个应用", @"scanning_containers": @"正在扫描系统容器（首次可能较慢）…",
                 @"scanning_containers_short": @"正在扫描系统容器…", @"ls_found": @"已定位 LaunchServices 数据库",
@@ -52,6 +62,10 @@ static NSString *WBLocalized(NSString *key)
                 @"no_group_hint": @"请使用包含 App Group 权限的证书和描述文件重新签名。",
                 @"no_ls": @"未找到 LaunchServices 数据库",
                 @"no_containers": @"LaunchServices 数据库没有返回容器列表",
+                @"exploit_method": @"漏洞利用方式（重启）",
+                @"exploit_auto": @"自动",
+                @"exploit_hotd0g": @"仅 hotd0g",
+                @"exploit_worse": @"仅 worse_query",
             },
             @"zh-Hant": @{
                 @"preparing": @"正在準備應用程式資料存取環境", @"starting": @"啟動中…",
@@ -624,6 +638,18 @@ static NSArray *(*gOrigAllInstalled)(id, SEL);
 static BOOL gHotd0gData = NO;
 static BOOL gHotd0gShared = NO;
 static BOOL gHotd0gMedia = NO;
+static NSString *const WBExploitModeKey = @"wb-exploit-mode";
+
+// 0 = auto (hotd0g first, worse_query fallback)
+// 1 = hotd0g only
+// 2 = worse_query only
+static NSInteger WBExploitMode(void)
+{
+    NSNumber *value = [NSUserDefaults.standardUserDefaults objectForKey:WBExploitModeKey];
+    if (![value isKindOfClass:NSNumber.class]) return 0;
+    NSInteger mode = value.integerValue;
+    return (mode < 0 || mode > 2) ? 0 : mode;
+}
 
 static BOOL WBHotd0gResultOK(NSDictionary *result)
 {
@@ -632,6 +658,7 @@ static BOOL WBHotd0gResultOK(NSDictionary *result)
 
 static void WBHotd0gPrepare(void)
 {
+    if (WBExploitMode() == 2) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         @try {
@@ -675,7 +702,35 @@ static void WBHotd0gAccess(NSString *path)
         [path hasPrefix:@"/private/var/mobile/Media"]) {
         NSDictionary *result = hd_photos_grant(path);
         NSLog(@"[WB] hotd0g access %@ -> ok=%@ token=%@", path, result[@"ok"], result[@"tokenClass"] ?: @"none");
+        return;
     }
+    // Explicit browser opens of Library/bundle paths: try a direct bookmark
+    // grant first, then the LocalStorage inode route. This is never used
+    // during bulk app-list construction.
+    NSDictionary *result = hd_grant(path);
+    if (!WBHotd0gResultOK(result)) result = hd_fid_grant(path);
+    NSLog(@"[WB] hotd0g access %@ -> ok=%@ token=%@", path, result[@"ok"], result[@"tokenClass"] ?: @"none");
+}
+
+static BOOL WBHotd0gGrant(NSString *path)
+{
+    if (!path.length || WBExploitMode() == 2) return NO;
+    // Bundle containers are outside hotd0g's supported roots. Do not attempt
+    // per-bundle grants during list building; names come from LaunchServices.
+    if ([path hasPrefix:@"/private/var/containers/Bundle/Application"] ||
+        [path hasPrefix:@"/Applications/"]) return NO;
+    WBHotd0gPrepare();
+    if ([path hasPrefix:@"/private/var/mobile/Containers/Data"] && gHotd0gData) return YES;
+    if ([path hasPrefix:@"/private/var/mobile/Containers/Shared"] && gHotd0gShared) return YES;
+    if ([path hasPrefix:@"/private/var/mobile/Media"] && gHotd0gMedia) return YES;
+    NSDictionary *result = nil;
+    if ([path hasPrefix:@"/private/var/mobile/Containers/"] ||
+        [path hasPrefix:@"/private/var/mobile/Media"]) {
+        result = hd_photos_grant(path);
+    } else {
+        result = hd_grant(path);
+    }
+    return WBHotd0gResultOK(result);
 }
 
 static NSDictionary *WBReadInfoPlist(NSString *bundlePath)
@@ -732,12 +787,17 @@ static NSArray *WBOriginalInstalledApplications(void)
                  completion:(void (^)(BOOL, NSString *))completion
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        if (progress) progress(0.02, WBLocalized(@"init_worse"));
+        if (progress) progress(0.02, WBLocalized(@"init_hotd0g"));
         // hotd0g gives a directory-scoped grant for the container tree, so the
         // app list can be read with a normal directory listing instead of an
         // inode sweep. Keep worse_query/full scan as a fallback.
-        WBHotd0gPrepare();
+        NSInteger mode = WBExploitMode();
+        if (mode != 2) WBHotd0gPrepare();
         if (!gHotd0gData) {
+            if (mode == 1) {
+                if (completion) completion(NO, WBLocalized(@"hotd0g_failed"));
+                return;
+            }
             NSString *group = wq_app_group();
             if (!group.length) {
                 if (completion) completion(NO, WBLocalized(@"no_group"));
@@ -1088,6 +1148,23 @@ static void WBReloadAppsTable(void)
     });
 }
 
+// The app list screen may be created just after preparation finishes. Re-ask
+// it to rebuild a few times instead of relying on one exact race window.
+static void WBRequestAppListReload(void)
+{
+    for (NSNumber *number in @[@0.2, @0.8, @1.6, @3.0, @5.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(number.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            id vc = gAppsTableViewController;
+            SEL sel = NSSelectorFromString(@"reload");
+            if (vc && [vc respondsToSelector:sel]) {
+                NSLog(@"[WB] app-list reload tick %@", number);
+                ((void (*)(id, SEL))objc_msgSend)(vc, sel);
+            }
+        });
+    }
+}
+
 static void WBReloadOpenDetail(void)
 {
     id appsVC = gAppsTableViewController;
@@ -1149,9 +1226,52 @@ static void WBHookHandleRefresh(id self, SEL _cmd, UIRefreshControl *sender)
     [table layoutIfNeeded];
 }
 
-static NSString *WBHookFileSizeString(id self, SEL _cmd)
+static void (*gOrigSettingsViewDidLoad)(id, SEL);
+static void WBHookSettingsViewDidLoad(id self, SEL _cmd)
 {
-    if ([self isKindOfClass:NSClassFromString(@"ApplicationItem")]) {
+    if (gOrigSettingsViewDidLoad) gOrigSettingsViewDidLoad(self, _cmd);
+    @try {
+        NSMutableArray *sections = [self valueForKey:@"sections"];
+        if (![sections isKindOfClass:NSMutableArray.class]) return;
+        NSMutableArray *targetItems = nil;
+        for (NSMutableDictionary *section in sections) {
+            if (![section isKindOfClass:NSMutableDictionary.class]) continue;
+            NSArray *items = section[@"items"];
+            for (NSDictionary *item in items) {
+                if ([item[@"id"] isEqualToString:@"max-backups"]) {
+                    targetItems = [items isKindOfClass:NSMutableArray.class] ? (NSMutableArray *)items : [items mutableCopy];
+                    if ((id)targetItems != items) section[@"items"] = targetItems;
+                    break;
+                }
+            }
+            if (targetItems) break;
+        }
+        if (!targetItems) {
+            NSMutableDictionary *section = [NSMutableDictionary dictionary];
+            section[@"title"] = WBLocalized(@"exploit_method");
+            targetItems = [NSMutableArray array];
+            section[@"items"] = targetItems;
+            [sections addObject:section];
+        }
+        for (NSDictionary *item in targetItems) {
+            if ([item[@"id"] isEqualToString:WBExploitModeKey]) return;
+        }
+        NSDictionary *item = @{
+            @"title": WBLocalized(@"exploit_method"),
+            @"id": WBExploitModeKey,
+            @"values": @[@0, @1, @2],
+            @"titles": @[WBLocalized(@"exploit_auto"), WBLocalized(@"exploit_hotd0g"), WBLocalized(@"exploit_worse")],
+        };
+        [targetItems addObject:item];
+        UITableView *table = [self valueForKey:@"tableView"];
+        [table reloadData];
+    } @catch (__unused NSException *exception) {
+        NSLog(@"[WB] settings injection failed: %@", exception.reason);
+    }
+}
+
+static NSString *WBHookFileSizeString(id self, SEL _cmd)
+{    if ([self isKindOfClass:NSClassFromString(@"ApplicationItem")]) {
         if (gInDetailReload) return @"null";
         NSString *bundleID = nil;
         @try { bundleID = [self valueForKey:@"bundleId"]; } @catch (__unused NSException *exception) {}
@@ -1472,6 +1592,7 @@ static void WBPresentFileBrowser(NSString *path)
 {
     if (!path.length) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        WBHotd0gAccess(path);
         WBSetupWQFileUI();
         Class dirClass = NSClassFromString(@"WQDirViewController");
         id dirObject = [dirClass alloc];
@@ -1555,6 +1676,18 @@ static NSInteger WBHookWQNumberOfRows(id self, SEL _cmd, UITableView *tableView,
 
 static void WBInstallHooks(void)
 {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (![defaults objectForKey:WBExploitModeKey]) {
+        [defaults setObject:@0 forKey:WBExploitModeKey];
+        [defaults synchronize];
+    }
+    // hotd0g-only mode must not silently fall back to the legacy exploit.
+    wq_set_legacy_fallback_enabled(WBExploitMode() != 1);
+    // File operations prefer hotd0g; the legacy worse_query grant is the
+    // fallback when the new path is unavailable.
+    wq_set_grant_provider(^BOOL(NSString *path) {
+        return WBHotd0gGrant(path);
+    });
     Method exceptionMethod = class_getClassMethod(NSException.class, NSSelectorFromString(@"exceptionWithName:reason:userInfo:"));
     if (exceptionMethod) {
         gOrigExceptionWithName = (void *)method_getImplementation(exceptionMethod);
@@ -1689,6 +1822,12 @@ static void WBInstallHooks(void)
     Method handleRefresh = class_getInstanceMethod(appsVC, NSSelectorFromString(@"handleRefresh:"));
     if (handleRefresh) {
         method_setImplementation(handleRefresh, (IMP)WBHookHandleRefresh);
+    }
+    Class settingsVC = NSClassFromString(@"SettingsTableViewController");
+    Method settingsViewDidLoad = class_getInstanceMethod(settingsVC, NSSelectorFromString(@"viewDidLoad"));
+    if (settingsViewDidLoad) {
+        gOrigSettingsViewDidLoad = (void *)method_getImplementation(settingsViewDidLoad);
+        method_setImplementation(settingsViewDidLoad, (IMP)WBHookSettingsViewDidLoad);
     }
     Class fileItem = NSClassFromString(@"FileItem");
     (void)fileItem;
@@ -1971,15 +2110,8 @@ static void WBStartPreparation(void)
             }
             // The first load may have started before preparation finished and
             // received an empty native list. Rebuild it now that the registry
-            // is ready so the path-enumerated apps actually appear.
-            id appsVC = gAppsTableViewController;
-            if (appsVC) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-                    if ([appsVC respondsToSelector:@selector(reload)]) {
-                        [(id<WBAppsTableRefresh>)appsVC reload];
-                    }
-                });
-            }
+            // is ready, and retry once the list controller exists.
+            WBRequestAppListReload();
             if (!ok && message.length) {
                 NSString *detail = message;
                 if ([message containsString:@"App Group"]) {

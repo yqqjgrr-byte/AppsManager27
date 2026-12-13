@@ -248,7 +248,7 @@ static BOOL wq_grant_opens(NSString *path)
     return errno != EPERM;
 }
 
-BOOL wq_grant(NSString *path)
+static BOOL wq_grant_legacy(NSString *path)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -320,6 +320,44 @@ BOOL wq_grant(NSString *path)
     }
     [gGrantLock unlock];
     return handle >= 0;
+}
+
+
+static WQGrantProvider gGrantProvider;
+static BOOL gLegacyGrantFallback = YES;
+static NSMutableSet<NSString *> *gGrantedPaths;
+
+BOOL wq_grant(NSString *path)
+{
+    if (!path.length) return NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gGrantedPaths = [NSMutableSet new]; });
+    NSString *key = wq_norm(path);
+    WQGrantProvider provider = nil;
+    @synchronized (gGrantedPaths) {
+        if ([gGrantedPaths containsObject:key]) return YES;
+        provider = gGrantProvider;
+    }
+    BOOL ok = provider ? provider(key) : NO;
+    if (!ok && gLegacyGrantFallback) ok = wq_grant_legacy(key);
+    if (ok) {
+        @synchronized (gGrantedPaths) { [gGrantedPaths addObject:key]; }
+    }
+    return ok;
+}
+
+void wq_set_grant_provider(BOOL (^provider)(NSString *))
+{
+    @synchronized ([NSNull null]) {
+        gGrantProvider = [provider copy];
+    }
+}
+
+void wq_set_legacy_fallback_enabled(BOOL enabled)
+{
+    @synchronized ([NSNull null]) {
+        gLegacyGrantFallback = enabled;
+    }
 }
 
 static BOOL wq_is_denied(int err) { return err == EPERM || err == EACCES; }

@@ -15,7 +15,7 @@
 - 源码 / Source：[source/](source/)（iOS 27 Hook、内置文件浏览器集成与构建脚本 / iOS 27 hook, file-browser integration and build scripts）
 
 ```text
-511851bd4fc5cfcb8af6908d4ab429608b57cf69459d3ee902239398ba6d61df  AppsManager_iOS27.ipa
+9ed9ffb7363c5231532b5f1c4687673d0362606b88d4c635907352daa53d1afd  AppsManager_iOS27.ipa
 ```
 
 ## 功能 / Features
@@ -32,6 +32,8 @@
   Wipe user data: uses hotd0g directory access first, with `worse_query` as a fallback; recursively clears `Documents`, `Library`, `tmp`, `SystemData`, etc., while preserving `StoreKit` receipts and container metadata.
 - 应用列表通过 hotd0g 直接读取 `Data/Application` 目录，不再做全盘 inode 扫描；562 个应用的列表约 2 秒完成。  
   The app list reads `Data/Application` directly through hotd0g instead of a full inode sweep; 562 apps load in about two seconds.
+- 设置中可选择漏洞利用方式：自动（优先 hotd0g，失败回退 worse_query）、仅 hotd0g、仅 worse_query；修改后重启生效。  
+  Settings offers an exploit-method choice: Auto (hotd0g first, worse_query fallback), hotd0g only, or worse_query only; changes apply after a restart.
 - 支持 iOS 15.0–27.3 RC（hotd0g 上游支持范围）。  
   Supports iOS 15.0–27.3 RC (the upstream hotd0g range).
 - 备份、还原、抹掉完成后自动重新计算该 App 的数据大小，首页和详情页会刷新。  
@@ -106,5 +108,5 @@
 ## 校验 / Checksum
 
 ```text
-511851bd4fc5cfcb8af6908d4ab429608b57cf69459d3ee902239398ba6d61df  AppsManager_iOS27.ipa
+9ed9ffb7363c5231532b5f1c4687673d0362606b88d4c635907352daa53d1afd  AppsManager_iOS27.ipa
 ```

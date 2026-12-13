@@ -37,6 +37,7 @@ source/
 - Build the app list with a direct `Data/Application` directory listing through hotd0g. LaunchServices is optional and only used for names and bundle paths; worse_query path traversal remains a fallback.
 - Resolve app names from the native LaunchServices API, the bundle `Info.plist`, LaunchServices display names, and finally a prettified bundle ID.
 - Rebuild the list after preparation if the first load ran before the container registry was ready.
+- Add a Settings row to choose the exploit method: Auto (hotd0g first, worse_query fallback), hotd0g only, or worse_query only. The choice is stored in `NSUserDefaults` and applies after a restart.
 
 ## 应用列表 / App list
 

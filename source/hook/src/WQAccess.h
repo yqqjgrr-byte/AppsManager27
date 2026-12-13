@@ -20,9 +20,12 @@ NSString *wq_log_text(void);
 // Picks the app group the signer actually gave us. Nil when there is none.
 NSString *_Nullable wq_app_group(void);
 
-// Asks for a sandbox extension covering path (once per path). Returns YES
-// when one is held for it.
+// Asks for access to path (once per path). The provider prefers hotd0g and
+// falls back to the legacy worse_query grant when the new path fails.
+typedef BOOL (^WQGrantProvider)(NSString *path);
 BOOL wq_grant(NSString *path);
+void wq_set_grant_provider(WQGrantProvider provider);
+void wq_set_legacy_fallback_enabled(BOOL enabled);
 
 // Directory listing; asks for access when the plain call is refused.
 NSArray<NSString *> *_Nullable wq_list(NSString *dir, NSString *_Nullable *_Nullable errorText);
